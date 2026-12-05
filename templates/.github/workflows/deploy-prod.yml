@@ -1,0 +1,24 @@
+# Deploy to production, by hand. Only takes a version that deployed cleanly to
+# stage. Run it with an older version to roll back.
+name: Deploy to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to deploy, such as v1.2.4. Leave blank for what stage has.
+        type: string
+        required: false
+
+concurrency:
+  group: site-pipeline-prod
+  cancel-in-progress: false
+
+jobs:
+  prod:
+    uses: wendellmartin/site-pipeline/.github/workflows/promote.yml@main
+    with:
+      version: ${{ inputs.version }}
+    permissions:
+      contents: write
+      statuses: read

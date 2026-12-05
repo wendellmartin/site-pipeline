@@ -1,0 +1,21 @@
+# What pull-deploy.sh deploys, and where. Copy to ~/deploy/etc/sites.conf.
+#
+# One line per site environment, columns separated by spaces:
+#   repo      the site's GitHub repo, owner/name
+#   env       dev, stage or prod: the tag the pipeline moves
+#   target    the folder to deploy into, under your home folder
+#   mode      replace: the folder holds only this environment; it is swapped
+#                      for a fresh copy, so deleted files go away. Refuses a
+#                      non-empty folder it didn't create.
+#             overlay: copy over what's there and delete nothing. Use it for
+#                      a prod docroot that also holds other folders.
+#   web_root  optional; the folder in the repo with the site, default src/web
+#
+# repo                                 env    target                                                  mode
+wendellmartin/wendellmartin_com        dev    /home/wendellm/public_html/dev                          replace
+wendellmartin/wendellmartin_com        stage  /home/wendellm/public_html/stage                        replace
+wendellmartin/wendellmartin_com        prod   /home/wendellm/public_html                              overlay
+
+wendellmartin/siderealsolutions_net    dev    /home/wendellm/public_html/siderealsolutions.net/dev    replace
+wendellmartin/siderealsolutions_net    stage  /home/wendellm/public_html/siderealsolutions.net/stage  replace
+wendellmartin/siderealsolutions_net    prod   /home/wendellm/public_html/siderealsolutions.net        overlay

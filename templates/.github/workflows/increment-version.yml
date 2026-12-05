@@ -1,0 +1,25 @@
+# Start a new minor or major version, and deploy it to dev and stage.
+# Patch versions are automatic: every push to main gets the next one.
+name: Increment Version
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to increment
+        type: choice
+        options: [minor, major]
+        default: minor
+
+concurrency:
+  group: site-pipeline
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    uses: wendellmartin/site-pipeline/.github/workflows/bump.yml@main
+    with:
+      bump: ${{ inputs.bump }}
+    permissions:
+      contents: write
+      statuses: read

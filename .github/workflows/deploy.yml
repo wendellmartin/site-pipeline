@@ -1,0 +1,110 @@
+# Reusable pipeline for a static site hosted on Exabytes.
+#
+# Tests the site's files, tags a new patch version, then promotes that commit
+# to dev and then to stage. Promoting only moves a git tag (dev, stage); the
+# web host notices, pulls and deploys it with host/pull-deploy.sh, and reports
+# back with a "deploy/<env>" commit status that this workflow waits for.
+# GitHub never connects to the host, so the host's bot protection is no issue.
+name: Site pipeline
+
+on:
+  workflow_call:
+    inputs:
+      web_root:
+        description: Folder in the site repo that holds the site's files.
+        type: string
+        default: src/web
+      deploy_timeout_minutes:
+        description: How long to wait for the host to deploy each environment.
+        type: number
+        default: 15
+    outputs:
+      version:
+        description: The version tag this run created or reused.
+        value: ${{ jobs.release.outputs.version }}
+
+jobs:
+  test:
+    name: Check links
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install linkchecker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq linkchecker
+
+      # The live sites refuse non-browser clients, so test the files here
+      # before they go anywhere, served the same way a browser would get them.
+      - name: Check links in the site
+        env:
+          WEB_ROOT: ${{ inputs.web_root }}
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory "$WEB_ROOT" >/dev/null 2>&1 &
+          for _ in $(seq 20); do
+            curl -fs -o /dev/null http://127.0.0.1:8000/ && break
+            sleep 0.5
+          done
+          linkchecker --no-warnings http://127.0.0.1:8000/
+
+  release:
+    name: Tag version
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Tag the next patch version
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          semver='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          # A re-run on the same commit reuses its tag instead of making another.
+          version=$(git tag --points-at HEAD | grep -E "$semver" | sort -V | tail -n1 || true)
+          if [ -z "$version" ]; then
+            last=$(git tag --list 'v*' | grep -E "$semver" | sort -V | tail -n1 || true)
+            # Repos from before this pipeline kept their version in a VERSION file.
+            [ -n "$last" ] || last="v$(cat VERSION 2>/dev/null || echo 0.0.0)"
+            IFS=. read -r major minor patch <<<"${last#v}"
+            version="v$major.$minor.$((patch + 1))"
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$version" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          echo "${GITHUB_SHA:0:7} is $version"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
+  dev:
+    name: Deploy to dev
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      statuses: read
+    steps:
+      - uses: wendellmartin/site-pipeline/.github/actions/promote@main
+        with:
+          environment: dev
+          sha: ${{ github.sha }}
+          timeout-minutes: ${{ inputs.deploy_timeout_minutes }}
+
+  stage:
+    name: Deploy to stage
+    needs: dev
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      statuses: read
+    steps:
+      - uses: wendellmartin/site-pipeline/.github/actions/promote@main
+        with:
+          environment: stage
+          sha: ${{ github.sha }}
+          timeout-minutes: ${{ inputs.deploy_timeout_minutes }}
