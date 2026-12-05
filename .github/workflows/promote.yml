@@ -1,0 +1,48 @@
+# Reusable production deploy: point the prod tag at a version that has already
+# deployed cleanly to stage, then wait for the host to deploy it.
+# Also the way to roll back: run it with an older version.
+name: Deploy to production
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version tag to deploy, such as v1.2.4. Blank deploys whatever stage has.
+        type: string
+        default: ''
+      deploy_timeout_minutes:
+        description: How long to wait for the host to deploy.
+        type: number
+        default: 15
+
+jobs:
+  prod:
+    name: Deploy to prod
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      statuses: read
+    steps:
+      - name: Find the commit to deploy
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          ref=${VERSION:-stage}
+          [[ "$ref" == stage || "$ref" == v* ]] || ref="v$ref"
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)
+          stage=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/statuses" \
+            --jq '[.[] | select(.context == "deploy/stage")][0].state // empty')
+          if [ "$stage" != success ]; then
+            echo "::error::$ref (${sha:0:7}) has not deployed cleanly to stage, so it can't go to prod."
+            exit 1
+          fi
+          echo "Deploying $ref (${sha:0:7}) to prod"
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+
+      - uses: wendellmartin/site-pipeline/.github/actions/promote@main
+        with:
+          environment: prod
+          sha: ${{ steps.pick.outputs.sha }}
+          timeout-minutes: ${{ inputs.deploy_timeout_minutes }}

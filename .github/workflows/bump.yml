@@ -1,0 +1,55 @@
+# Reusable major/minor version bump: tags main's latest commit with the next
+# major or minor version, then runs it through the pipeline to dev and stage,
+# so the new version number is one you can deploy to prod.
+# Patch versions need nothing: every push to main gets the next one.
+name: Bump version
+
+on:
+  workflow_call:
+    inputs:
+      bump:
+        description: major or minor
+        type: string
+        required: true
+      web_root:
+        description: Folder in the site repo that holds the site's files.
+        type: string
+        default: src/web
+
+jobs:
+  tag:
+    name: Tag ${{ inputs.bump }} version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Tag the next version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          semver='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          last=$(git tag --list 'v*' | grep -E "$semver" | sort -V | tail -n1 || true)
+          [ -n "$last" ] || last="v$(cat VERSION 2>/dev/null || echo 0.0.0)"
+          IFS=. read -r major minor patch <<<"${last#v}"
+          case "$BUMP" in
+            major) version="v$((major + 1)).0.0" ;;
+            minor) version="v$major.$((minor + 1)).0" ;;
+            *) echo "::error::bump must be major or minor, not '$BUMP'"; exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$version" -f sha="$GITHUB_SHA" >/dev/null
+          echo "Tagged ${GITHUB_SHA:0:7} as $version (was $last)"
+
+  deploy:
+    needs: tag
+    uses: wendellmartin/site-pipeline/.github/workflows/deploy.yml@main
+    with:
+      web_root: ${{ inputs.web_root }}
+    permissions:
+      contents: write
+      statuses: read

@@ -1,0 +1,29 @@
+name: Promote to an environment
+description: >
+  Point an environment's tag (dev, stage, prod) at a commit, then wait for the
+  web host to report a deploy/<environment> commit status for it.
+
+inputs:
+  environment:
+    description: dev, stage or prod. Also the name of the tag that is moved.
+    required: true
+  sha:
+    description: The commit to deploy.
+    required: true
+  timeout-minutes:
+    description: How long to wait for the host.
+    default: '15'
+  token:
+    description: Token with contents write and statuses read on the site repo.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        SHA: ${{ inputs.sha }}
+        TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: bash "$GITHUB_ACTION_PATH/promote.sh"

@@ -1,0 +1,17 @@
+# Every push to main: check links, tag the next version, deploy to dev, then stage.
+name: Pipeline
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: site-pipeline
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    uses: wendellmartin/site-pipeline/.github/workflows/deploy.yml@main
+    permissions:
+      contents: write
+      statuses: read
