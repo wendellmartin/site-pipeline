@@ -52,14 +52,20 @@ export GIT_CONFIG_COUNT=1
 export GIT_CONFIG_KEY_0=credential.https://github.com.helper
 export GIT_CONFIG_VALUE_0="!f() { if test \"\$1\" = get; then printf 'username=x-access-token\npassword=%s\n' \"\$(tr -d '[:space:]' <'$TOKEN_FILE')\"; fi; }; f"
 
+# No bash process substitution anywhere in this script: the web host's CageFS
+# has no /dev/fd, so it fails there, and curl -s and read loops fail
+# silently. Pipes and plain files work.
+
 post_status() {  # repo sha env state description
   local description=${5//[\"\\]/}
-  curl -fsS -o /dev/null -X POST \
-    -K <(printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '[:space:]' <"$TOKEN_FILE")") \
-    -H 'Accept: application/vnd.github+json' \
-    -d "{\"state\":\"$4\",\"context\":\"deploy/$3\",\"description\":\"${description:0:140}\"}" \
-    "${GITHUB_API:-https://api.github.com}/repos/$1/statuses/$2" \
-    || log "WARNING: couldn't report $4 to GitHub for $1 $3"
+  # The auth header goes to curl as a config file on stdin, so the token
+  # never appears on a command line.
+  printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '[:space:]' <"$TOKEN_FILE")" \
+    | curl -fsS -o /dev/null -X POST -K - \
+        -H 'Accept: application/vnd.github+json' \
+        -d "{\"state\":\"$4\",\"context\":\"deploy/$3\",\"description\":\"${description:0:140}\"}" \
+        "${GITHUB_API:-https://api.github.com}/repos/$1/statuses/$2" \
+    || { log "WARNING: couldn't report $4 to GitHub for $1 $3; will retry"; return 1; }
 }
 
 sync_repo() {  # owner/name: fetch its tags, print the bare clone's path
@@ -73,13 +79,21 @@ sync_repo() {  # owner/name: fetch its tags, print the bare clone's path
 
 verify() {  # git_dir sha target web_root: every file must match the commit
   local git_dir=$1 sha=$2 target=$3 web_root=$4 meta path count=0 bad=0
+  local list="$STATE/.files"
+  git -C "$git_dir" ls-tree -r -z "$sha:$web_root" >"$list" \
+    || { echo "couldn't list the files in $web_root"; return 1; }
   while IFS=$'\t' read -r -d '' meta path; do
     count=$((count + 1))
     if [ "$(git hash-object -- "$target/$path" 2>/dev/null)" != "${meta##* }" ]; then
       echo "doesn't match the commit: $path"
       bad=$((bad + 1))
     fi
-  done < <(git -C "$git_dir" ls-tree -r -z "$sha:$web_root")
+  done <"$list"
+  rm -f -- "$list"
+  if [ "$count" -eq 0 ]; then
+    echo "found no files to verify in $web_root"
+    return 1
+  fi
   if [ "$bad" -gt 0 ]; then
     echo "$bad of $count files didn't land"
     return 1
@@ -151,22 +165,33 @@ while read -r repo env target mode web_root _ <&3; do
   sha=$(git -C "$git_dir" rev-parse -q --verify "refs/tags/$env^{commit}") || continue
 
   state_file="$STATE/${repo//\//__}.$env"
+  # A result GitHub hasn't heard about yet: "state<TAB>description".
+  unreported="$state_file.unreported"
   last=$(cat "$state_file" 2>/dev/null || true)
-  if [ "$last" = "$sha" ] || [ "$last" = "failed $sha" ]; then continue; fi
+  if [ "$last" = "$sha" ] || [ "$last" = "failed $sha" ]; then
+    if [ -f "$unreported" ]; then
+      IFS=$'\t' read -r result description <"$unreported" || true
+      post_status "$repo" "$sha" "$env" "$result" "$description" && rm -f -- "$unreported"
+    fi
+    continue
+  fi
+  rm -f -- "$unreported"
 
   version=$(git -C "$git_dir" tag --points-at "$sha" --list 'v[0-9]*' | sort -V | tail -n1)
   version=${version:-${sha:0:7}}
 
   if output=$(deploy_one "$git_dir" "$sha" "$target" "$mode" "$web_root" 2>&1); then
+    result=success description="Deployed $version: ${output##*$'\n'}"
     printf '%s\n' "$sha" >"$state_file"
     log "OK $line $version -> $target: ${output##*$'\n'}"
-    post_status "$repo" "$sha" "$env" success "Deployed $version: ${output##*$'\n'}"
   else
+    result=failure description=${output##*$'\n'}
     printf 'failed %s\n' "$sha" >"$state_file"
     log "FAILED $line $version -> $target: ${output//$'\n'/; }"
-    post_status "$repo" "$sha" "$env" failure "${output##*$'\n'}"
     failed=1
   fi
+  post_status "$repo" "$sha" "$env" "$result" "$description" \
+    || printf '%s\t%s\n' "$result" "$description" >"$unreported"
 done 3<"$CONF"
 
 exit "$failed"
