@@ -2,7 +2,7 @@
 # Exercise pull-deploy.sh against a local throwaway repo and a fake GitHub
 # statuses API. From the repo root: bash tests/test-pull-deploy.sh host/pull-deploy.sh tests/fake-github.py
 set -euo pipefail
-script=$1 fake=$2
+script=$(realpath "$1") fake=$(realpath "$2")
 T=$HOME/pd-test
 rm -rf "$T"; mkdir -p "$T"
 g() { git -c user.name=t -c user.email=t@t "$@"; }
